@@ -1,3 +1,4 @@
+import { PollPanel, pollMenuItem } from '../../components/Poll'
 import { MentionTextarea } from '../../components/MentionTextarea'
 import { MediaDraftStrip, MessageMediaGallery, type MediaDraft, canSendWith, dropMedia, insertAtCursor, pasteMedia, useMediaDraft } from '../../components/MessageMedia'
 import { ComposerTools } from '../../components/MediaPicker'
@@ -67,12 +68,13 @@ const replyRef = (r: ChildReply) => ({ id: r.reply.id, parentId: r.reply.parentI
 /** Cmd/Ctrl+Enter sender; Enter alene er linjeskift, for forumsvar kan være lange. */
 const isSubmitShortcut = (e: React.KeyboardEvent) => e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !e.nativeEvent.isComposing
 
-function ForumText({ id, kind, body, author, createdAt, updatedAt, canEdit, deleted = false, unread = false, topicId, mentions, media = NO_MEDIA, reactions = NO_REACTIONS, domId, marked = false, context, onReply, onDelete, handle }: {
+function ForumText({ id, kind, body, poll, author, createdAt, updatedAt, canEdit, deleted = false, unread = false, topicId, mentions, media = NO_MEDIA, reactions = NO_REACTIONS, domId, marked = false, context, onReply, onDelete, handle }: {
   id: string; kind: 'topic' | 'reply'; body: string; author: string | null; createdAt: number; updatedAt: number; canEdit: boolean; unread?: boolean; topicId?: string; mentions: MentionUser[]
   /** «Slettet»-merke: noen hadde svart på svaret, så raden står — uten tekst og forfatter. */
   deleted?: boolean
   /** Bildene og GIF-ene i innlegget. Redigeringen endrer bare teksten. */
   media?: MessageMediaItem[]
+  poll?: ReactNode
   reactions?: ReactionSummary[]
   /** Ankeret `?svar=` og «Svar til …» ruller til. */
   domId?: string
@@ -136,10 +138,11 @@ function ForumText({ id, kind, body, author, createdAt, updatedAt, canEdit, dele
       try { await editForumText({ data: { id, kind, body: forumMarkers(draft, chosen) } }); setEditing(false); await router.invalidate() }
       catch (e) { setError(e instanceof Error ? e.message : 'Kunne ikke lagre.') } finally { setBusy(false) }
     }}>
-      <Field label="Rediger tekst" hint="Skriv @ for å omtale noen."><MentionTextarea className="field-input min-h-40" required={!media.length} maxLength={20000} value={draft} onChange={setDraft} chosen={chosen} onChosenChange={setChosen} search={(query) => searchForumMentions({ data: { query } })} /></Field>
-      <div className="flex gap-2"><Button type="submit" disabled={busy || (!draft.trim() && !media.length)}>Lagre</Button><Button type="button" disabled={busy} onClick={() => setEditing(false)}>Avbryt</Button></div>
+      <Field label="Rediger tekst" hint="Skriv @ for å omtale noen."><MentionTextarea className="field-input min-h-40" required={!media.length && !poll} maxLength={20000} value={draft} onChange={setDraft} chosen={chosen} onChosenChange={setChosen} search={(query) => searchForumMentions({ data: { query } })} /></Field>
+      <div className="flex gap-2"><Button type="submit" disabled={busy || (!draft.trim() && !media.length && !poll)}>Lagre</Button><Button type="button" disabled={busy} onClick={() => setEditing(false)}>Avbryt</Button></div>
     </form> : body && <p className={`whitespace-pre-wrap break-words leading-relaxed ${kind === 'topic' ? 'text-[1.02rem] text-ink' : 'text-[0.95rem] text-ink-soft'}`} dangerouslySetInnerHTML={{ __html: forumMentionHtml(body, mentions) }} />}
     <MessageMediaGallery items={media} className={body || editing ? 'pt-1' : ''} />
+    {poll}
     <ReactionBar kind={kind === 'topic' ? 'forum_topic' : 'forum_reply'} targetId={id} reactions={reactions} className="pt-0.5" />
     {error && <p role="alert" className="text-danger">{error}</p>}
   </article>
@@ -351,9 +354,10 @@ function TopicPage() {
   const repliesLabel = data.replyCount === 1 ? 'ett svar' : `alle ${data.replyCount} svarene`
   const topicItems: ActionMenuItem[] = [
     ...(data.canEdit ? [{ label: 'Rediger innlegget', hint: 'Endre teksten', icon: 'notes' as const, onSelect: () => topicText.current?.edit() }] : []),
+    ...(data.canEdit && data.poll && !topic.locked ? [pollMenuItem(data.poll, () => router.invalidate())] : []),
     ...(data.canModerate ? [{
       label: topic.locked ? 'Åpne tråden' : 'Lås tråden',
-      hint: topic.locked ? 'Alle kan svare igjen' : 'Ingen nye svar, men samtalen kan leses',
+      hint: topic.locked ? 'Alle kan svare igjen' : data.poll ? 'Stanser nye svar og stemmer' : 'Ingen nye svar, men samtalen kan leses',
       icon: 'lock' as const, disabled: busy, onSelect: () => void toggleLock(),
     }] : []),
     ...(data.canEdit ? [data.hasReplies
@@ -372,7 +376,7 @@ function TopicPage() {
     }
     : pendingDelete.kind === 'topic' ? data.hasReplies ? {
       title: 'Slette innlegget?', confirm: 'Slett innlegget',
-      text: 'Teksten fjernes for alle, med bilder og reaksjoner, og det står «Innlegget er slettet» i stedet. Tittelen og svarene blir stående, så samtalen henger sammen.',
+      text: `Teksten fjernes for alle, med bilder${data.poll ? ', avstemning' : ''} og reaksjoner, og det står «Innlegget er slettet» i stedet. Tittelen og svarene blir stående, så samtalen henger sammen.`,
     } : {
       title: 'Slette tråden?', confirm: 'Slett tråden',
       text: 'Ingen har svart ennå, så hele tråden fjernes for alle.',
@@ -460,7 +464,9 @@ function TopicPage() {
     </header>
     {/* En slettet trådstart har bare tittelen og «Innlegget er slettet» i sidehodet. */}
     {!data.deleted && <div className="rise mt-5" style={{ animationDelay: '60ms' }}>
-      <ForumText key={topic.id} handle={topicText} {...topic} kind="topic" mentions={data.mentions} media={data.media[topic.id]} reactions={data.reactions[topic.id]} author={data.author} canEdit={data.canEdit} />
+      <ForumText key={topic.id} handle={topicText} {...topic} kind="topic"
+        poll={data.poll && <PollPanel key={data.poll.id} poll={data.poll} title={topic.title} locked={topic.locked} />}
+        mentions={data.mentions} media={data.media[topic.id]} reactions={data.reactions[topic.id]} author={data.author} canEdit={data.canEdit} />
     </div>}
     {/* Feil fra «Følg»/«Lås» og fra svaret vises i svarfeltet når det står der. */}
     {error && (topic.locked || replying) && <p role="alert" className="mt-3 text-danger">{error}</p>}

@@ -8,13 +8,14 @@ import { MobileError } from '../lib/mobile-http';
 import { mentionPlainText, mentionDraft } from '../lib/mentions';
 import { postPlainText } from '../lib/markdown';
 import { postEmailFrom } from '../lib/posts';
+import { pollVotersLabel, type Poll } from '../lib/polls';
 import { MAX_PINNED_POSTS, sortPinned } from '../lib/pins';
 import { mobileMediaRow } from '../lib/message-media';
 import { reactionsText } from '../lib/reactions';
 import { CALLOUT_KIND_LABEL, CALLOUT_STATUS_LABEL, calloutCountLabel, calloutMineLabel } from '../lib/callouts';
 import type { CalloutDetail } from './callout-store';
 import { ATTENDANCE_LABELS, effectiveStatus } from '../lib/attendance';
-import { filterAction, action, choice, field, link, options, remove, row, section, select, text, dateLabel, directions, attendanceChoices, type Screen, type Field, type Values } from './mobile-ui';
+import { filterAction, action, multi, choice, field, link, options, remove, row, section, select, text, dateLabel, directions, attendanceChoices, type Screen, type Field, type Values } from './mobile-ui';
 /**
  * «Kan du?» i appen (tillegg november 2026). Skjermene tegnes av serveren, så
  * knappene virker uten en ny appversjon. Innsynet kommer ferdig fra `getPost`.
@@ -35,6 +36,23 @@ function calloutSection(postId: string, c: CalloutDetail) {
         ] : []),
     ]);
 }
+function pollSection(poll: Poll, published: boolean, canEdit: boolean) {
+    const controls = [];
+    if (published && !poll.closed) {
+        const options = poll.options.map((label, i) => choice(String(i), label));
+        const title = poll.mine.length ? 'Endre stemme' : 'Stem';
+        controls.push(poll.multiple
+            ? action('polls.voteInPoll', title, { id: poll.id, choices: poll.mine.map(String) }, [multi('choices', 'Velg ett eller flere', options)])
+            : action('polls.voteInPoll', title, { id: poll.id, choice: poll.mine.length ? String(poll.mine[0]) : null }, [{ ...select('choice', 'Velg ett alternativ', options), required: true }]));
+        if (poll.mine.length) controls.push(action('polls.voteInPoll', 'Trekk stemmen', { id: poll.id, choices: [] }));
+    }
+    if (published && canEdit) controls.push(action('polls.setPollClosed', poll.closed ? 'Åpne avstemningen igjen' : 'Avslutt avstemningen', { id: poll.id, closed: !poll.closed }));
+    return section('poll', 'Avstemning', [
+        row('poll-question', poll.question, [poll.closed ? 'Avsluttet' : null, pollVotersLabel(poll.voters), 'Resultatene vises uten navn'].filter(Boolean).join(' · '), { actions: controls }),
+        ...poll.options.map((label, i) => row('poll-' + i, (poll.mine.includes(i) ? '✓ ' : '') + label, poll.counts[i] === 1 ? '1 stemme' : poll.counts[i] + ' stemmer')),
+    ]);
+}
+
 export async function otherScreen(path: string[], me: Me, query: URLSearchParams): Promise<Screen | null> {
     const [area, id, sub] = path;
     if (area === 'calendar') {
@@ -81,10 +99,20 @@ export async function otherScreen(path: string[], me: Me, query: URLSearchParams
             const d = await posts.listPosts();
             // Tillegg (november 2026): «Festet» først, når noe er festet.
             const pinned = sortPinned(d.posts.filter(p => p.pinned));
-            return { title: 'Innlegg og utkast', sections: [...(pinned.length ? [section('pinned', 'Festet', pinned.map(p => link('posts/' + p.id, p.heading, postEmailFrom(p.author.name, p.official, p.fromArchive))))] : []), section('drafts', 'Utkast', d.drafts.map(p => link('posts/' + p.id, p.heading, postEmailFrom(p.author.name, p.official, p.fromArchive)))), section('posts', 'Publisert', d.posts.map(p => link('posts/' + p.id, p.heading, postEmailFrom(p.author.name, p.official, p.fromArchive))))], actions: [action('posts.createPost', 'Nytt utkast', { format: 'plain_text', audience: 'all', importance: 'normal', official: false }, [...fields, ...(d.canPublish ? [...privilegedFields, field('fromArchive', 'Fra notearkivar', 'toggle')] : d.canArchive ? archiveFields : [])])] };
+            const newPoll = action('posts.createPost', 'Ny avstemning', {
+                body: '', format: 'plain_text', audience: 'all', importance: 'normal', official: false, pollQuestion: '', pollOptions: [], pollMultiple: false,
+            }, [
+                field('pollQuestion', 'Spørsmål', 'text', { required: true }),
+                field('pollOptions', 'Alternativer', 'lines', { required: true, hint: 'Skriv ett alternativ per linje (2–10).' }),
+                field('pollMultiple', 'Tillat flere valg', 'toggle'),
+                field('body', 'Tekst (valgfri)', 'multiline'),
+                ...(d.canPublish ? privilegedFields : []),
+            ]);
+            return { title: 'Innlegg og utkast', sections: [...(pinned.length ? [section('pinned', 'Festet', pinned.map(p => link('posts/' + p.id, p.heading, postEmailFrom(p.author.name, p.official, p.fromArchive))))] : []), section('drafts', 'Utkast', d.drafts.map(p => link('posts/' + p.id, p.heading, postEmailFrom(p.author.name, p.official, p.fromArchive)))), section('posts', 'Publisert', d.posts.map(p => link('posts/' + p.id, p.heading, postEmailFrom(p.author.name, p.official, p.fromArchive))))], actions: [action('posts.createPost', 'Nytt utkast', { format: 'plain_text', audience: 'all', importance: 'normal', official: false }, [...fields, ...(d.canPublish ? [...privilegedFields, field('fromArchive', 'Fra notearkivar', 'toggle')] : d.canArchive ? archiveFields : [])]), newPoll] };
         }
         const d = await posts.getPost({ data: { id } });
         const p = d.post;
+        if (d.poll) fields[1] = field('body', 'Tekst (valgfri)', 'multiline');
         const canArchiveEdit = d.canArchive && p.canEdit && !p.official && p.audience === 'all';
         const editValues: Values = { id, title: p.title ?? '', body: mentionDraft(p.body, p.mentions).text, format: p.format, audience: p.audience, importance: p.importance, official: p.official, fromArchive: p.fromArchive };
         const actions = [action('posts.toggleReaction', p.likedByMe ? 'Fjern liker' : 'Lik innlegg', { postId: id }), action('posts.addComment', 'Kommenter', { postId: id }, [field('body', 'Kommentar', 'multiline', { required: true })])];
@@ -100,7 +128,7 @@ export async function otherScreen(path: string[], me: Me, query: URLSearchParams
         }
         if (d.delivery)
             actions.push(action('posts.resendPostNotifications', 'Send beskjedvarsler på nytt', { id }, [], { message: 'Sender e-post til mottakerne etter nettsidens regler.' }));
-        return { title: p.heading, sections: [section('post', postEmailFrom(p.author.name, p.official, p.fromArchive), [row('body', '', p.publishedAt ? dateLabel(p.publishedAt) : 'Utkast', { body: mentionPlainText(postPlainText(p.body, p.format), p.mentions), ...(p.format === 'markdown' ? { markdown: mentionPlainText(p.body, p.mentions) } : {}) }), row('reactions', 'Reaksjoner', reactionsText(p.reactions) || 'Ingen ennå'), ...p.images.map(i => row(i.id, 'Bilde', i.fileName, { imagePath: '/api/post-images/' + i.id, actions: p.canEdit ? [remove('posts.deletePostImage', 'Slett bilde', { id: i.id })] : [] }))]), ...(d.callout ? [calloutSection(id, d.callout)] : []), section('comments', 'Kommentarer', d.comments.map(c => row(c.id, c.author.name, dateLabel(c.createdAt), { ...mobileMediaRow(mentionPlainText(c.body, c.mentions), c.media), actions: c.canDelete ? [remove('posts.deleteComment', 'Slett kommentar', { id: c.id })] : [] }))), ...(d.delivery ? [section('delivery', 'E-postlevering', Object.entries(d.delivery).map(([k, v]) => row(k, ({ sent: 'Sendt', logged: 'Logget', failed: 'Feilet', pending: 'Venter' } as Record<string, string>)[k] ?? k, String(v))))] : [])], actions };
+        return { title: p.heading, sections: [section('post', postEmailFrom(p.author.name, p.official, p.fromArchive), [row('body', '', p.publishedAt ? dateLabel(p.publishedAt) : 'Utkast', { body: mentionPlainText(postPlainText(p.body, p.format), p.mentions), ...(p.format === 'markdown' ? { markdown: mentionPlainText(p.body, p.mentions) } : {}) }), row('reactions', 'Reaksjoner', reactionsText(p.reactions) || 'Ingen ennå'), ...p.images.map(i => row(i.id, 'Bilde', i.fileName, { imagePath: '/api/post-images/' + i.id, actions: p.canEdit ? [remove('posts.deletePostImage', 'Slett bilde', { id: i.id })] : [] }))]), ...(d.poll ? [pollSection(d.poll, p.publishedAt !== null, p.canEdit)] : []), ...(d.callout ? [calloutSection(id, d.callout)] : []), section('comments', 'Kommentarer', d.comments.map(c => row(c.id, c.author.name, dateLabel(c.createdAt), { ...mobileMediaRow(mentionPlainText(c.body, c.mentions), c.media), actions: c.canDelete ? [remove('posts.deleteComment', 'Slett kommentar', { id: c.id })] : [] }))), ...(d.delivery ? [section('delivery', 'E-postlevering', Object.entries(d.delivery).map(([k, v]) => row(k, ({ sent: 'Sendt', logged: 'Logget', failed: 'Feilet', pending: 'Venter' } as Record<string, string>)[k] ?? k, String(v))))] : [])], actions };
     }
     if (area === 'downloads') {
         const page = Number(query.get('page') ?? 1);

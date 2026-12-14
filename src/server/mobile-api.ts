@@ -27,7 +27,7 @@ const responseInput = z.object({ status: z.enum(ATTENDANCE_STATUSES).nullable() 
 function mobilePost(post: PostListItem) {
   return {
     id: post.id, author: post.fromArchive ? `Notearkivar · ${post.author.name}` : post.author.name, official: post.official, fromArchive: post.fromArchive,
-    heading: post.heading, body: post.excerpt,
+    heading: post.heading, body: post.excerpt || (post.poll ? 'Avstemning' : ''),
     date: post.publishedAt ?? post.createdAt,
     likes: post.likeCount, liked: post.likedByMe, commentCount: post.commentCount,
     // Tillegg 4. november 2026: alle emoji-reaksjonene. `likes`/`liked` er fortsatt 👍.
@@ -121,7 +121,13 @@ export async function handleMobileAPI(request: Request, path: string): Promise<R
         // kvittering som ikke lar seg skrive skal aldri velte selve visningen.
         await markPostRead({ data: { id } }).catch((err) => console.error('[mobile] markPostRead:', err))
         return mobileJSON({
-          post: { ...mobilePost(result.post), body: mentionPlainText(postPlainText(result.post.body, result.post.format), result.post.mentions), ...(result.post.format === 'markdown' ? { markdown: mentionPlainText(result.post.body, result.post.mentions) } : {}) },
+          post: {
+            ...mobilePost(result.post),
+            body: mentionPlainText(postPlainText(result.post.body, result.post.format), result.post.mentions)
+              || (result.poll ? 'Avstemning · Åpne innlegget i arbeidsflaten for å se resultatet.' : ''),
+            ...(result.post.format === 'markdown' && result.post.body ? { markdown: mentionPlainText(result.post.body, result.post.mentions) } : {}),
+            ...(result.poll ? { poll: result.poll } : {}),
+          },
           // Flat og kronologisk, som før svar på svar fantes (v1). `parentId`/`replyToId` er
           // tillegg; et «slettet»-merke er ingen kommentar og utelates, så `parentId` kan
           // peke på en id som ikke står i lista.

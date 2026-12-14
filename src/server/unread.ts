@@ -1,6 +1,6 @@
 import { and, desc, eq, gte, isNotNull, sql } from 'drizzle-orm'
 import { db } from '../db'
-import { boardTasks, posts, user } from '../db/schema'
+import { boardTasks, polls, posts, user } from '../db/schema'
 import { postPlainText } from '../lib/markdown'
 import { postHeading } from '../lib/posts'
 import { unreadSince } from '../lib/unread'
@@ -52,7 +52,7 @@ export async function latestUnreadImportant(me: Pick<Me, 'id' | 'permissions'>, 
     await db()
       .select({
         id: posts.id,
-        title: posts.title,
+        title: sql<string | null>`coalesce(${posts.title}, ${polls.question})`,
         body: posts.body,
         format: posts.format,
         official: posts.official,
@@ -62,6 +62,7 @@ export async function latestUnreadImportant(me: Pick<Me, 'id' | 'permissions'>, 
       })
       .from(posts)
       .leftJoin(user, eq(posts.authorId, user.id))
+      .leftJoin(polls, eq(polls.postId, posts.id))
       .where(and(unreadWhere(me, now), eq(posts.importance, 'important')))
       .orderBy(desc(posts.publishedAt))
       .limit(1)

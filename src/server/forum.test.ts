@@ -1,6 +1,6 @@
 import { DatabaseSync } from 'node:sqlite'
 import { readFileSync } from 'node:fs'
-import { drizzle } from 'drizzle-orm/d1'
+import { testD1 } from './test-d1'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const state = vi.hoisted(() => ({ me: null as null | { id: string; name?: string; permissions: string[] }, db: null as any, pushes: [] as Array<{ to: string[]; title: string; url: string }>, bodies: [] as string[] }))
@@ -49,18 +49,9 @@ beforeEach(() => {
   sqlite.exec('CREATE TABLE post_reactions (post_id text, user_id text, created_at integer)')
   sqlite.exec(readFileSync(new URL('../../migrations/0031_reaksjoner.sql', import.meta.url), 'utf8'))
   sqlite.exec(readFileSync(new URL('../../migrations/0033_slett-i-forumet.sql', import.meta.url), 'utf8'))
-  // Exercise real Drizzle D1 queries against SQLite, including conditional writes.
-  const prepare = (query: string) => {
-    let values: any[] = []
-    const statement = {
-      bind(...args: any[]) { values = args; return statement },
-      async all() { return { results: sqlite.prepare(query).all(...values) } },
-      async raw() { const s = sqlite.prepare(query); s.setReturnArrays(true); return s.all(...values) },
-      async run() { return { meta: { changes: Number(sqlite.prepare(query).run(...values).changes) } } },
-    }
-    return statement
-  }
-  state.db = drizzle({ prepare } as any)
+  sqlite.exec('CREATE TABLE posts (id text primary key, author_id text, published_at integer, audience text)')
+  sqlite.exec(readFileSync(new URL('../../migrations/0037_avstemninger.sql', import.meta.url), 'utf8'))
+  state.db = testD1(sqlite)
   state.me = { id: 'one', name: 'Ingrid', permissions: [] }
   state.pushes = []
   state.bodies = []

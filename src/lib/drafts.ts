@@ -1,3 +1,5 @@
+import { pollDraft, type PollDraft } from './polls'
+
 /**
  * Lokale utkast for skriveflatene (nytt innlegg, redigering, ny tråd,
  * kommentarer og forumsvar). Teksten lagres i `localStorage` på enheten mens
@@ -90,12 +92,12 @@ const isMentionList = (x: unknown): x is DraftMention[] =>
   Array.isArray(x) && x.length <= 50 && x.every((m) => !!m && typeof m === 'object' && typeof (m as DraftMention).id === 'string' && typeof (m as DraftMention).name === 'string')
 
 /** Kommentarer, forumsvar og ny tråd (med tittel). */
-export type TextDraft = { body: string; chosen: DraftMention[]; title?: string }
+export type TextDraft = { body: string; chosen: DraftMention[]; title?: string; poll?: PollDraft | null }
 
 export function isTextDraft(x: unknown): x is TextDraft {
   if (!x || typeof x !== 'object') return false
   const d = x as Record<string, unknown>
-  return typeof d.body === 'string' && isMentionList(d.chosen) && (d.title === undefined || typeof d.title === 'string')
+  return (d.poll == null || pollDraft.safeParse(d.poll).success) && typeof d.body === 'string' && isMentionList(d.chosen) && (d.title === undefined || typeof d.title === 'string')
 }
 
 export type PostCalloutDraft = {
@@ -127,6 +129,7 @@ export type PostDraft = {
   importance: 'normal' | 'important'
   official: boolean
   fromArchive: boolean
+  poll?: PollDraft | null
   /** «Kan du?»-feltene, mens de er åpne i skjemaet. Eldre utkast har dem ikke. */
   callout?: PostCalloutDraft | null
 }
@@ -143,6 +146,7 @@ export function isPostDraft(x: unknown): x is PostDraft {
     (d.importance === 'normal' || d.importance === 'important') &&
     typeof d.official === 'boolean' &&
     typeof d.fromArchive === 'boolean' &&
+    (d.poll == null || pollDraft.safeParse(d.poll).success) &&
     (d.callout === undefined || d.callout === null || isCalloutDraft(d.callout))
   )
 }

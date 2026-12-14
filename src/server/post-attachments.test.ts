@@ -45,7 +45,9 @@ beforeEach(() => {
   const proxy = drizzle(async (query, params, method) => {
     const statement = sqlite.prepare(query)
     if (method === 'run') { statement.run(...params as SQLInputValue[]); return { rows: [] } }
-    return { rows: statement.all(...params as SQLInputValue[]).map((row) => Object.values(row)) }
+    // D1 leverer kolonnene i rekkefølge, også når flere tabeller har en id.
+    statement.setReturnArrays(true)
+    return { rows: statement.all(...params as SQLInputValue[]) as unknown as unknown[][] }
   })
   state.db = Object.assign(proxy, { run: async (query: SQL) => {
     const compiled = new SQLiteSyncDialect().sqlToQuery(query)

@@ -16,6 +16,7 @@ import * as m7 from './gruppeledere';
 import * as m8 from './event-meta';
 import * as m9 from './posts';
 import * as m10 from './callouts';
+import { voteInPoll, setPollClosed } from './polls';
 // Explicit registry: never resolve a module/function name supplied by a client.
 // Each registered operation runs its existing Zod validator and permission guard.
 const operations = new Map<string, (input: never) => Promise<unknown>>([
@@ -101,10 +102,21 @@ const operations = new Map<string, (input: never) => Promise<unknown>>([
     ['posts.resendPostNotifications', m9.resendPostNotifications],
     ['posts.setPostPinned', m9.setPostPinned],
     ['callouts.respondToCallout', m10.respondToCallout],
+    ['polls.voteInPoll', voteInPoll],
+    ['polls.setPollClosed', setPollClosed],
 ]);
 export async function runMobileAction(operation: string, values: Record<string, unknown>, mentions: MentionUser[] = []) {
     if (typeof values.body === 'string' && mentions.length > 0)
         values = { ...values, body: toMarkers(values.body, mentions) };
+    // Native felter er flate og valg-id-er er strenger. De vanlige serverfunksjonene
+    // validerer avstemningen og sjekker tilgang, akkurat som for nettsiden.
+    if (operation === 'posts.createPost' && 'pollQuestion' in values) {
+        values = { ...values, poll: { question: values.pollQuestion, options: values.pollOptions, multiple: values.pollMultiple } };
+    }
+    if (operation === 'polls.voteInPoll') {
+        const indices = z.array(z.string().regex(/^\d+$/)).parse('choice' in values ? [values.choice] : values.choices);
+        values = { id: values.id, choices: indices.map(Number) };
+    }
     if (operation === 'account.name') {
         const body = z.object({ name: memberNameSchema }).strict().parse(values);
         await getAuth().api.updateUser({ headers: getRequest().headers, body });

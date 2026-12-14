@@ -146,9 +146,18 @@ export function PostCard({ post, terms, hit }: { post: PostListItem; terms?: str
             <Highlight text={post.title} terms={terms} />
           </span>
         )}
-        <span className={`block wrap-anywhere text-[0.92rem] leading-relaxed text-ink-soft ${post.title ? 'mt-1 line-clamp-3' : 'line-clamp-5'}`}>
+        {post.excerpt && <span className={`block wrap-anywhere text-[0.92rem] leading-relaxed text-ink-soft ${post.title ? 'mt-1 line-clamp-3' : 'line-clamp-5'}`}>
           <Highlight text={post.excerpt} terms={terms} />
-        </span>
+        </span>}
+        {post.poll && (
+          <span className="mt-2 flex items-start gap-2 text-sm font-medium text-brass-strong">
+            <Icon name="poll" size={17} className="mt-0.5 shrink-0" />
+            <span className="wrap-anywhere">
+              {post.poll.closed ? 'Avsluttet avstemning' : 'Avstemning'}
+              {post.poll.question !== post.title && <> · <Highlight text={post.poll.question} terms={terms} /></>}
+            </span>
+          </span>
+        )}
         {hit && terms && (
           <SearchHitLine
             label={hit.kind === 'comment' ? `Kommentar fra ${hit.author}` : 'Lenger ned i teksten'}

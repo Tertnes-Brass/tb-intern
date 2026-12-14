@@ -1677,6 +1677,9 @@ dialog.stand-sheet:focus-visible {
     line-height: 1.6;
     color: var(--ink);
   }
+  .composer-sheet[data-poll] :is(.composer-body, .composer-preview) {
+    min-height: 6rem;
+  }
   .composer-body::placeholder {
     color: var(--ink-faint);
   }

@@ -1,6 +1,8 @@
 import { Link, useNavigate, useRouter } from '@tanstack/react-router'
 import { useId, useMemo, useRef, useState } from 'react'
 import { type PostCalloutDraft, type PostDraft, isPostDraft } from '../lib/drafts'
+import { pollInput, type PollDraft } from '../lib/polls'
+import { AddPollButton, PollFields } from './compose/PollFields'
 import { CALLOUT_KINDS, canCreateCallout } from '../lib/callouts'
 import { attachmentRejectionReason, MAX_POST_ATTACHMENTS, postAttachmentUrl, uploadPostAttachment, type PostAttachment } from '../lib/post-attachments'
 import { deletePostAttachment } from '../server/post-attachments'
@@ -82,6 +84,8 @@ export type PostFormValues = {
   mentions: MentionUser[]
   /** Serverens versjon — et lokalt utkast fra før en senere endring merkes. */
   updatedAt?: number
+  poll?: PollDraft | null
+  pollLocked?: boolean
   /** «Kan du?» slik det er lagret. */
   callout?: PostCalloutDraft | null
   /** Noen har svart: typen og oppdraget står fast. */
@@ -163,6 +167,11 @@ export function PostForm({
   const [importance, setImportance] = useState<PostImportance>(post?.importance ?? 'normal')
   const [official, setOfficial] = useState(post?.official ?? false)
   const [fromArchive, setFromArchive] = useState(post?.fromArchive ?? false)
+  const startPoll = post?.poll ?? null
+  const [poll, setPoll] = useState<PollDraft | null>(startPoll)
+  // Også etter en delvis opplasting kan neste lagring legge til eller fjerne avstemningen.
+  const savedPoll = useRef(startPoll)
+  const pollLocked = post?.publishedAt != null || !!post?.pollLocked
   const startCallout = post ? (post.callout ?? null) : presetCallout
   const [callout, setCallout] = useState<PostCalloutDraft | null>(startCallout)
   const [confirmRemoveCallout, setConfirmRemoveCallout] = useState(false)
@@ -195,8 +204,9 @@ export function PostForm({
     official: post?.official ?? false,
     fromArchive: post?.fromArchive ?? false,
     callout: startCallout,
+    poll: startPoll,
   }))
-  const currentDraft: PostDraft = { title, body, chosen, format, audience, importance, official, fromArchive, callout }
+  const currentDraft: PostDraft = { title, body, chosen, format, audience, importance, official, fromArchive, callout, poll }
   const applyDraft = (d: PostDraft, trusted = false) => {
     setTitle(d.title)
     setBody(d.body)
@@ -209,6 +219,7 @@ export function PostForm({
     setImportance(trusted || canPublish ? d.importance : 'normal')
     setOfficial(trusted ? d.official : canBoard && d.official)
     setFromArchive(trusted ? d.fromArchive : canPublish && d.fromArchive)
+    setPoll(pollLocked || d.poll === undefined ? startPoll : d.poll)
     setCallout(trusted || canEditCallout ? (d.callout ?? null) : startCallout)
   }
   const local = useLocalDraft<PostDraft>({
@@ -281,7 +292,10 @@ export function PostForm({
 
   /** Lagrer teksten og laster opp nye bilder og vedlegg. Returnerer id-en til innlegget. */
   const save = async (): Promise<string> => {
+    const parsed = pollInput.nullable().safeParse(poll)
+    if (!parsed.success) throw new Error(parsed.error.issues[0].message)
     const values = {
+      poll: !pollLocked && poll !== savedPoll.current ? parsed.data : undefined,
       title: title.trim() || null,
       // `@Navn` → `@[u:…]` helt til slutt. Bare navn som faktisk er valgt fra
       // lista blir markører; serveren validerer hver av dem uansett.
@@ -294,7 +308,7 @@ export function PostForm({
       // `undefined` lar et lagret spørsmål stå; `null` tar det bort.
       ...(canEditCallout ? { callout: callout ? calloutPayload(callout) : post?.callout ? null : undefined } : {}),
     }
-    if (!values.body) throw new Error('Skriv noe i teksten først')
+    if (!values.body && !poll) throw new Error('Skriv noe i teksten først')
     if (callout && !values.title) throw new Error('Et «Kan du?»-innlegg må ha en tittel')
     let id = savedIdRef.current
     if (id) await updatePost({ data: { id, ...values } })
@@ -303,6 +317,7 @@ export function PostForm({
       savedIdRef.current = id
       setSavedPostId(id)
     }
+    savedPoll.current = poll
     try {
       // Remove each successfully uploaded file from the pending list, so a
       // retry after a partial failure never duplicates those uploads.
@@ -361,6 +376,11 @@ export function PostForm({
   }
 
   const blocked = busy !== null || removingAttachment !== null
+  const confirmPublish = () => {
+    const parsed = pollInput.nullable().safeParse(poll)
+    if (!parsed.success) { toast(parsed.error.issues[0].message, 'error'); return }
+    setConfirm(true)
+  }
   const senderValue: 'member' | 'board' | 'archive' = fromArchive ? 'archive' : official ? 'board' : 'member'
   const senderLabel = { member: 'Fra meg', board: 'Fra styret', archive: 'Fra notearkivar' }[senderValue]
   const audienceLabel = AUDIENCES.find((a) => a.value === audience)!.label
@@ -380,7 +400,7 @@ export function PostForm({
         <Button type="submit" variant="ghost" size="sm" loading={busy === 'draft'} disabled={blocked}>
           Lagre<span className="max-sm:hidden"> utkast</span>
         </Button>
-        <Button type="button" variant="primary" size="sm" loading={busy === 'publish'} disabled={blocked} onClick={() => setConfirm(true)}>
+        <Button type="button" variant="primary" size="sm" loading={busy === 'publish'} disabled={blocked} onClick={confirmPublish}>
           Publiser
         </Button>
       </>
@@ -395,7 +415,7 @@ export function PostForm({
   const attachmentHint = `Inntil ${MAX_POST_ATTACHMENTS} filer, maks 25 MB hver. De som kan lese beskjeden, kan laste ned vedleggene.`
 
   const main = (
-    <div className="composer-sheet">
+    <div className="composer-sheet" data-poll={poll ? true : undefined}>
       <ComposerTitle
         label={callout ? 'Tittel' : 'Tittel (valgfri)'}
         placeholder={callout ? (callout.kind === 'dugnad' ? 'Dugnad i øvingslokalet' : 'Spilleoppdrag på julebord') : 'Tittel (valgfri)'}
@@ -405,7 +425,7 @@ export function PostForm({
         aria-describedby={titleHintId}
       />
       <p id={titleHintId} className="sr-only">
-        Uten tittel vises første linje av teksten.
+        {poll ? 'Uten tittel vises spørsmålet.' : 'Uten tittel vises første linje av teksten.'}
       </p>
 
       <label htmlFor={bodyId} className="sr-only">
@@ -423,7 +443,7 @@ export function PostForm({
         <MentionTextarea
           id={bodyId}
           aria-describedby={bodyHintId}
-          required
+          required={!poll}
           className="composer-body"
           value={body}
           onChange={setBody}
@@ -435,7 +455,7 @@ export function PostForm({
           // Ingen `onEnter`: her er enter et linjeskift, ikke «send».
           placement="below"
           placeholder={
-            format === 'markdown'
+            poll ? 'Litt mer om avstemningen (valgfritt)' : format === 'markdown'
               ? '## Øvelsen neste uke\n\n- Vi starter 19.00\n- Ta med **svart mappe**'
               : canPublish
                 ? 'Hei alle sammen!\n\nØvelsen neste uke er flyttet …'
@@ -545,6 +565,8 @@ export function PostForm({
         </div>
       )}
 
+      {poll && <PollFields poll={poll} onChange={setPoll} disabled={blocked} locked={pollLocked} />}
+
       {/* Verktøylinjen. Filvelgerne er skjult og åpnes fra knappene; bildene
           står først, så vedleggene (rekkefølgen testene leser dem i). */}
       {/* Kompakt når verktøylinjen har mange knapper (vedlegg, forhåndsvisning):
@@ -610,6 +632,7 @@ export function PostForm({
             </ToolButton>
           </>
         )}
+        {!pollLocked && !poll && <AddPollButton onAdd={setPoll} disabled={blocked} />}
         {canEditCallout && !callout && (
           <ToolButton
             icon={<Icon name="check" size={18} />}
@@ -708,7 +731,7 @@ export function PostForm({
           <p className="mb-3 text-xs leading-snug text-ink-faint">
             Endringer vises med det samme. Varsel går kun til dem som ikke allerede har fått det.
           </p>
-          <Button type="button" size="sm" className="w-full" disabled={blocked} onClick={() => setConfirm(true)}>
+          <Button type="button" size="sm" className="w-full" disabled={blocked} onClick={confirmPublish}>
             Lagre og varsle …
           </Button>
         </div>
@@ -773,6 +796,7 @@ export function PostForm({
             <dd className="text-ink">{audience === 'board' ? 'Bare styret' : 'Hele korpset'}</dd>
             <dt className="text-ink-faint">Avsender</dt>
             <dd className="text-ink">{senderLabel}</dd>
+            {poll && <><dt className="text-ink-faint">Avstemning</dt><dd className="wrap-anywhere text-ink">{poll.question}</dd></>}
             <dt className="text-ink-faint">Viktighet</dt>
             <dd className="text-ink">{importance === 'important' ? 'Viktig' : 'Vanlig'}</dd>
           </dl>

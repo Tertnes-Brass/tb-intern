@@ -1,3 +1,5 @@
+import { pollInput } from '../lib/polls'
+import { insertPoll, pollDetail } from './poll-store'
 import { checkForumMentions, forumMembers, forumMentionNames } from './forum-mentions'
 import { notifyForum } from './forum-notify'
 import { FORUM_ALL, FORUM_ALL_MARKER, forumPlainText } from '../lib/forum-mentions'
@@ -8,7 +10,7 @@ import { createServerFn } from '@tanstack/react-start'
 import { and, asc, desc, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm'
 import { z } from 'zod'
 import { db } from '../db'
-import { forumFollows as follows, forumTopics as topics, forumReplies as replies, forumReplyReads as reads, user } from '../db/schema'
+import { forumFollows as follows, forumTopics as topics, forumReplies as replies, forumReplyReads as reads, polls, user } from '../db/schema'
 import { FORUM_TOPIC_GONE, canEditForumText, canModerateForum, followsForumTopic } from '../lib/forum'
 import { replyPlacement } from '../lib/threads'
 import { EMPTY_MESSAGE, MAX_MEDIA_PER_ITEM, hasMessageContent, mediaLabel } from '../lib/message-media'
@@ -25,7 +27,8 @@ const page = z.number().int().min(0).max(100000).default(0)
 /** Tekst eller bilde — en valideringsfeil (400), ikke en serverfeil. */
 const withContent = <T extends { body: string; mediaIds: string[] }>(data: T) => hasMessageContent(data.body, data.mediaIds)
 const contentError = { message: EMPTY_MESSAGE, path: ['body'] }
-const topicInput = z.object({ title: z.string().trim().min(1).max(180), body, mediaIds }).refine(withContent, contentError)
+const topicInput = z.object({ title: z.string().trim().min(1).max(180), body, mediaIds, poll: pollInput.optional() })
+  .refine((d) => !!d.poll || withContent(d), contentError)
 const PAGE_SIZE = 30
 /** Samme tekst som raden viser når kontoen er slettet. */
 const FORMER_MEMBER = 'Tidligere medlem'
@@ -43,6 +46,7 @@ function topicColumns(meId: string) {
     author: user.name, activityAt: topics.activityAt, createdAt: topics.createdAt,
     /** Trådstarten er slettet (tittelen og svarene står). */
     deletedAt: topics.deletedAt,
+    pollClosed: polls.closed,
     unreadMentionCount: sql<number>`(select count(*) from forum_replies r where r.topic_id = ${topics.id}
       and r.deleted_at is null and (r.author_id is null or r.author_id <> ${meId})
       and (instr(r.body, ${mentionMarker(meId)}) > 0 or instr(r.body, ${FORUM_ALL_MARKER}) > 0)
@@ -66,7 +70,7 @@ export const listForum = createServerFn()
   .validator(z.object({ page, sort: z.enum(FORUM_SORT_VALUES).optional() }))
   .handler(async ({ data }) => {
     const me = await requireMe()
-    const rows = await db().select(topicColumns(me.id)).from(topics).leftJoin(user, eq(user.id, topics.authorId))
+    const rows = await db().select(topicColumns(me.id)).from(topics).leftJoin(user, eq(user.id, topics.authorId)).leftJoin(polls, eq(polls.topicId, topics.id))
       .orderBy(...topicOrder(effectiveForumSort(data.sort, false))).limit(PAGE_SIZE + 1).offset(data.page * PAGE_SIZE)
     return { topics: rows.slice(0, PAGE_SIZE), hasMore: rows.length > PAGE_SIZE, canModerate: canModerateForum(me.permissions) }
   })
@@ -91,8 +95,8 @@ export const searchForum = createServerFn()
     const d = db()
     // Hele forumet, uten `inArray` over id-er (D1 tillater maks 100 parametere).
     const [rows, bodies, replyRows, people] = await Promise.all([
-      d.select(topicColumns(me.id)).from(topics).leftJoin(user, eq(user.id, topics.authorId)),
-      d.select({ id: topics.id, body: topics.body }).from(topics),
+      d.select(topicColumns(me.id)).from(topics).leftJoin(user, eq(user.id, topics.authorId)).leftJoin(polls, eq(polls.topicId, topics.id)),
+      d.select({ id: topics.id, body: topics.body, question: polls.question, options: polls.options }).from(topics).leftJoin(polls, eq(polls.topicId, topics.id)),
       // «Slettet»-merkene har verken tekst eller forfatter å finne.
       d.select({ id: replies.id, topicId: replies.topicId, body: replies.body, author: user.name })
         .from(replies).leftJoin(user, eq(user.id, replies.authorId)).where(isNull(replies.deletedAt))
@@ -100,7 +104,9 @@ export const searchForum = createServerFn()
       // Navnene til omtalene; brukes bare til å gjøre markører om til «@Navn».
       d.select({ id: user.id, name: user.name }).from(user),
     ])
-    const bodyOf = new Map(bodies.map((b) => [b.id, b.body]))
+    const bodyOf = new Map(bodies.map((b) => [b.id,
+      [forumPlainText(b.body, people), b.question, ...(b.options ?? [])].filter(Boolean).join('\n'),
+    ]))
     const repliesOf = new Map<string, SearchDoc['comments']>()
     for (const r of replyRows) {
       const list = repliesOf.get(r.topicId) ?? []
@@ -110,7 +116,7 @@ export const searchForum = createServerFn()
     const docs: SearchDoc[] = rows.map((t) => ({
       id: t.id,
       title: t.title,
-      body: forumPlainText(bodyOf.get(t.id) ?? '', people),
+      body: bodyOf.get(t.id) ?? '',
       // Raden viser ingen tekst fra innlegget — et treff der får alltid et utdrag.
       excerpt: '',
       // En slettet trådstart har ingen forfatter; «Tidligere medlem» skal ikke gi treff.
@@ -143,7 +149,9 @@ export const createForumTopic = createServerFn({ method: 'POST' }).validator(top
   // innsendinger av samme utkast aldri gir to tråder med de samme bildene.
   await claimMessageMedia({ ids: data.mediaIds, ownerId: me.id, kind: 'forum_topic', targetId: topicId })
   try {
-    await d.insert(topics).values({ title: data.title, body: data.body, id: topicId, authorId: me.id, createdAt: now, updatedAt: now, activityAt: now })
+    const insert = d.insert(topics).values({ title: data.title, body: data.body, id: topicId, authorId: me.id, createdAt: now, updatedAt: now, activityAt: now })
+    if (data.poll) await d.batch([insert, insertPoll(d, { topicId }, data.poll)])
+    else await insert
   } catch (err) {
     await releaseMessageMedia(topicId)
     throw err
@@ -179,7 +187,8 @@ async function locateReply(topicId: string, replyId: string): Promise<{ page: nu
 export const getForumTopic = createServerFn().validator(z.object({ id, page, svar: id.optional() })).handler(async ({ data }) => {
   const me = await requireMe()
   const d = db()
-  const topic = await d.select({ topic: topics, author: user.name }).from(topics)
+  const topic = await d.select({ topic: topics, author: user.name, poll: polls }).from(topics)
+    .leftJoin(polls, eq(polls.topicId, topics.id))
     .leftJoin(user, eq(user.id, topics.authorId)).where(eq(topics.id, data.id)).get()
   if (!topic) throw new Error(FORUM_TOPIC_GONE)
   const located = data.svar ? await locateReply(data.id, data.svar) : null
@@ -199,11 +208,12 @@ export const getForumTopic = createServerFn().validator(z.object({ id, page, sva
     .orderBy(asc(replies.createdAt), asc(replies.id)) : []
   const mentions = await forumMentionNames([topic.topic.body, ...roots.map((r) => r.reply.body), ...childRows.map((r) => r.reply.body)])
   const replyIds = [...roots, ...childRows].map((r) => r.reply.id)
-  const [topicMedia, replyMedia, topicReactions, replyReactions] = await Promise.all([
+  const [topicMedia, replyMedia, topicReactions, replyReactions, poll] = await Promise.all([
     mediaFor('forum_topic', [topic.topic.id]),
     mediaFor('forum_reply', replyIds),
     reactionsFor('forum_topic', [topic.topic.id], me.id),
     reactionsFor('forum_reply', replyIds, me.id),
+    topic.poll && topic.topic.deletedAt === null ? pollDetail(topic.poll, me.id) : null,
   ])
   const [follow, participated, counts] = await Promise.all([
     d.select({ following: follows.following }).from(follows).where(and(eq(follows.topicId, data.id), eq(follows.userId, me.id))).get(),
@@ -219,7 +229,7 @@ export const getForumTopic = createServerFn().validator(z.object({ id, page, sva
   const topicDeleted = topic.topic.deletedAt !== null
   const children = new Map<string, ReturnType<typeof view>[]>()
   for (const r of childRows) children.set(r.reply.parentId!, [...(children.get(r.reply.parentId!) ?? []), view(r)])
-  return { ...topic, mentions, following,
+  return { ...topic, poll, mentions, following,
     /** Bildene i tråden og i svarene på siden, `id → bilder` (tråd-id og svar-id-er er UUID-er og kolliderer ikke). */
     media: Object.fromEntries([...topicMedia, ...replyMedia]),
     /** Emoji-reaksjonene, `id → oppsummering` (samme nøkler som `media`). */
@@ -279,8 +289,12 @@ export const replyToForum = createServerFn({ method: 'POST' })
 export const editForumText = createServerFn({ method: 'POST' }).validator(z.object({ id, kind: z.enum(['topic', 'reply']), body })).handler(async ({ data }) => {
   const me = await requireMe()
   const d = db()
-  // Bildene redigeres ikke her; teksten kan bare bli tom når det står et bilde igjen.
-  if (!data.body && !(await hasMedia(data.kind === 'topic' ? 'forum_topic' : 'forum_reply', data.id))) throw new Error('Skriv en tekst.')
+  // Teksten kan tømmes hvis bildet eller avstemningen blir stående.
+  if (!data.body && !(await hasMedia(data.kind === 'topic' ? 'forum_topic' : 'forum_reply', data.id))) {
+    if (data.kind !== 'topic' || !(await d.select({ id: polls.id }).from(polls).where(eq(polls.topicId, data.id)).get())) {
+      throw new Error('Skriv en tekst.')
+    }
+  }
   await checkForumMentions(data.body)
   const moderator = canModerateForum(me.permissions)
   // Teksten før redigeringen: bare omtaler som er NYE skal varsles.
@@ -362,7 +376,10 @@ export const deleteForumText = createServerFn({ method: 'POST' }).validator(z.ob
     const removed = await d.run(sql`delete from forum_topics where id = ${topic.id}
       and not exists (select 1 from forum_replies where topic_id = ${topic.id})`)
     if (!removed.meta.changes) {
-      await d.update(topics).set({ body: '', authorId: null, deletedAt: now, updatedAt: now }).where(eq(topics.id, topic.id))
+      await d.batch([
+        d.update(topics).set({ body: '', authorId: null, deletedAt: now, updatedAt: now }).where(eq(topics.id, topic.id)),
+        d.delete(polls).where(eq(polls.topicId, topic.id)),
+      ])
     }
     // Et merke har verken bilder eller reaksjoner, akkurat som det ikke har tekst.
     await deleteMediaFor('forum_topic', [topic.id])

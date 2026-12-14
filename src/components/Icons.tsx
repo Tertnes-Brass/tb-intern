@@ -3,6 +3,7 @@
  * `currentColor` — så de følger tekstfargen og temaet som alt annet.
  */
 const PATHS = {
+  poll: <path d="M4 4v16h16M8 15h5M8 11h12M8 7h8" />,
   home: <path d="M3.5 10.5 12 3.8l8.5 6.7V20a1 1 0 0 1-1 1h-5v-6h-5v6h-5a1 1 0 0 1-1-1z" />,
   forum: (
     <>

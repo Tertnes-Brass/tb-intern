@@ -20,7 +20,7 @@ export const Route = createFileRoute('/beskjeder/$postId/rediger')({
 })
 
 function EditPostPage() {
-  const { post, callout, canPublish, canArchive, attachments } = Route.useLoaderData()
+  const { post, poll, callout, canPublish, canArchive, attachments } = Route.useLoaderData()
   const me = Route.useRouteContext().me
 
   if (!post.canEdit) {
@@ -33,6 +33,8 @@ function EditPostPage() {
       post={{
         ...post,
         attachments,
+        poll: poll && { question: poll.question, options: poll.options, multiple: poll.multiple },
+        pollLocked: !!poll?.voters,
         callout: callout && {
           kind: callout.kind,
           projectId: callout.projectId ?? '',

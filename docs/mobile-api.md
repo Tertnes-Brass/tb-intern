@@ -109,6 +109,15 @@ section when something is pinned. At most five posts are pinned at once; the
 server rejects a sixth — like a past date or a draft — with 409
 `{error: {code: 'pin_rejected', message}}`, where `message` is shown as is.
 
+### Polls on posts
+
+For posts with a poll, `GET posts/{id}` adds `post.poll` with `id`, `question`,
+`options`, `multiple`, `closed`, `voters`, per-option `counts` and the caller's
+zero-based option indices in `mine`. The workspace offers a poll draft through
+`posts.createPost` and a `poll` section with `polls.voteInPoll` (one string
+`choice` or a `choices` array of strings, empty to withdraw). Authors and
+moderators can use `polls.setPollClosed`. Existing edits preserve the poll.
+
 ### «Kan du?» on posts (added 23 November 2026, additive)
 
 The workspace post screen gets a `callout` section when a post asks members

@@ -46,6 +46,11 @@ describe('encode/decode', () => {
   it('validerer innleggsutkastet felt for felt', () => {
     const post = { title: '', body: 'x', chosen: [], format: 'markdown', audience: 'all', importance: 'normal', official: false, fromArchive: false }
     expect(isPostDraft(post)).toBe(true)
+    const poll = { question: 'Når?', options: ['Tirsdag', ''], multiple: false }
+    for (const validate of [isPostDraft, isTextDraft]) {
+      expect(validate({ ...post, poll })).toBe(true)
+      expect(validate({ ...post, poll: { ...poll, options: ['Tirsdag', 2] } })).toBe(false)
+    }
     expect(isPostDraft({ ...post, audience: 'alle' })).toBe(false)
     expect(isPostDraft({ ...post, official: 'ja' })).toBe(false)
     expect(isTextDraft({ body: 'x', chosen: [{ id: 1 }] })).toBe(false)

@@ -1,3 +1,4 @@
+import { PollPanel, pollMenuItem } from '../../../components/Poll'
 import { formatBytes } from '../../../lib/format'
 import { postAttachmentUrl } from '../../../lib/post-attachments'
 import { Link, createFileRoute, redirect, useRouter } from '@tanstack/react-router'
@@ -497,6 +498,7 @@ function PostPage() {
           : delivery
             ? [{ label: sendLabel, hint: deliveryHint, icon: 'bell' as const, disabled: pending === 0 || busy === 'resend', onSelect: () => setConfirmSend(true) }]
             : []),
+        ...(!isDraft && data.poll ? [pollMenuItem(data.poll, () => router.invalidate())] : []),
         // Festing er styrets valg (`posts.publish`), og bare for publiserte innlegg.
         ...(!isDraft && data.canPublish
           ? post.pinned
@@ -582,7 +584,8 @@ function PostPage() {
       )}
 
       <article className="rise mt-6 space-y-5" style={{ animationDelay: '80ms' }}>
-        <PostBody body={post.body} format={post.format} mentions={post.mentions} />
+        {post.body && <PostBody body={post.body} format={post.format} mentions={post.mentions} />}
+        {data.poll && <PollPanel key={data.poll.id} poll={data.poll} title={post.title} draft={isDraft} />}
         {data.callout && <CalloutPanel postId={post.id} title={post.heading} callout={data.callout} />}
         <PostImages images={post.images} />
         {data.attachments.length > 0 && (
@@ -674,7 +677,7 @@ function PostPage() {
 
       <Modal open={confirmDelete} onClose={() => setConfirmDelete(false)} title="Slette innlegget?" kicker="Veggen">
         <p className="text-sm leading-relaxed text-ink-soft">
-          «{post.heading}» slettes for alle, sammen med kommentarer, bilder og vedlegg. E-poster som allerede er sendt, kan ikke
+          «{post.heading}» slettes for alle, sammen med kommentarer, bilder{data.poll ? ', avstemning' : ''} og vedlegg. E-poster som allerede er sendt, kan ikke
           trekkes tilbake.
         </p>
         <div className="mt-5 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">

@@ -260,6 +260,13 @@
       "when": 1795472189466,
       "tag": "0036_kan-du",
       "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "6",
+      "when": 1797234358887,
+      "tag": "0037_avstemninger",
+      "breakpoints": true
     }
   ]
 }

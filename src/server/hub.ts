@@ -4,6 +4,7 @@ import { db } from '../db'
 import {
   eventAttendance,
   eventSetlist,
+  polls,
   postComments,
   postMentions,
   posts,
@@ -125,7 +126,7 @@ export const getHub = createServerFn().handler(async (): Promise<HubPayload> => 
     d
       .select({
         id: posts.id,
-        title: posts.title,
+        title: sql<string | null>`coalesce(${posts.title}, ${polls.question})`,
         body: posts.body,
         format: posts.format,
         importance: posts.importance,
@@ -136,6 +137,7 @@ export const getHub = createServerFn().handler(async (): Promise<HubPayload> => 
       })
       .from(posts)
       .leftJoin(user, eq(posts.authorId, user.id))
+      .leftJoin(polls, eq(polls.postId, posts.id))
       .where(
         and(
           isNotNull(posts.publishedAt),

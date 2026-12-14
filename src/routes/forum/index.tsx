@@ -1,3 +1,4 @@
+import { Icon } from '../../components/Icons'
 import { useForumRefresh } from '../../components/useForumRefresh'
 import { createFileRoute, Link, redirect } from '@tanstack/react-router'
 import { useState } from 'react'
@@ -137,6 +138,9 @@ function ForumPage() {
                 <span>{topic.replyCount === 1 ? '1 svar' : `${topic.replyCount} svar`}</span>
                 <span aria-hidden>·</span>
                 <span>{shortWhen(sort === 'nye' ? topic.createdAt : topic.activityAt)}</span>
+                {topic.pollClosed !== null && <span className="inline-flex items-center gap-1 text-brass-strong">
+                  <Icon name="poll" size={14} />{topic.pollClosed ? 'Avsluttet avstemning' : 'Avstemning'}
+                </span>}
                 {topic.locked && <Stamp className="ml-1">Låst</Stamp>}
               </span>
               {hit && terms && <SearchHitLine

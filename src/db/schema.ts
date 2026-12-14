@@ -1,5 +1,7 @@
+import { sql } from 'drizzle-orm'
 import {
   type AnySQLiteColumn,
+  check,
   index,
   integer,
   primaryKey,
@@ -1016,6 +1018,29 @@ export const forumTopics = sqliteTable('forum_topics', {
   // teksten, forfatteren, bildene og reaksjonene er borte (se `deleteForumText`).
   deletedAt: integer('deleted_at'),
 }, (t) => [index('forum_topics_activity_idx').on(t.activityAt)])
+
+// Én avstemning per innlegg eller trådstart. Et nytt sett alternativer får
+// alltid ny id, så en gammel stemmeseddel aldri kan gjelde et annet spørsmål.
+export const polls = sqliteTable('polls', {
+  id: text('id').primaryKey(),
+  postId: text('post_id').references(() => posts.id, { onDelete: 'cascade' }),
+  topicId: text('topic_id').references(() => forumTopics.id, { onDelete: 'cascade' }),
+  question: text('question').notNull(),
+  options: text('options', { mode: 'json' }).$type<string[]>().notNull(),
+  multiple: integer('multiple', { mode: 'boolean' }).notNull(),
+  closed: integer('closed', { mode: 'boolean' }).notNull().default(false),
+}, (t) => [
+  uniqueIndex('polls_post_idx').on(t.postId),
+  uniqueIndex('polls_topic_idx').on(t.topicId),
+  check('polls_one_parent', sql`(${t.postId} is null) <> (${t.topicId} is null)`),
+])
+
+// Hele svaret lagres i én rad, også ved flervalg. Indeksene viser til options.
+export const pollVotes = sqliteTable('poll_votes', {
+  pollId: text('poll_id').notNull().references(() => polls.id, { onDelete: 'cascade' }),
+  userId: text('user_id').notNull().references(() => user.id, { onDelete: 'cascade' }),
+  choices: text('choices', { mode: 'json' }).$type<number[]>().notNull(),
+}, (t) => [primaryKey({ columns: [t.pollId, t.userId] })])
 
 // Svar på svar (se `src/lib/threads.ts`): `parent_id` er svaret på tråden som
 // dette står under (null = svar rett på tråden), `reply_to_id` det konkrete

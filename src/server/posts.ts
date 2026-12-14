@@ -10,6 +10,8 @@ import {
   postCommentMentions,
   postComments,
   postCallouts,
+  polls,
+  pollVotes,
   postImages,
   postAttachments,
   postMentions,
@@ -20,6 +22,8 @@ import {
   rolePermissions,
   user,
 } from '../db/schema'
+import { pollInput, type Poll } from '../lib/polls'
+import { insertPoll, pollDetail } from './poll-store'
 import { newId } from '../lib/id'
 import { postPlainText } from '../lib/markdown'
 import { type SearchDoc, type SearchHit, SEARCH_MAX_LENGTH, SEARCH_MIN_LENGTH, searchDocs } from '../lib/post-search'
@@ -111,7 +115,7 @@ const calloutInput = z.object({
 
 const postInput = z.object({
   title: z.string().trim().max(160, 'Tittelen er for lang').nullish(),
-  body: z.string().trim().min(1, 'Teksten kan ikke være tom').max(20_000, 'Teksten er for lang'),
+  body: z.string().trim().max(20_000, 'Teksten er for lang'),
   // #79: hvordan teksten skal tolkes. Standarden er formatet alle innlegg hadde
   // før, slik at et gammelt klientkall uten feltet oppfører seg som i dag.
   format: z.enum(['plain_text', 'markdown']).default('plain_text'),
@@ -120,6 +124,7 @@ const postInput = z.object({
   official: z.boolean().default(false),
   fromArchive: z.boolean().optional(),
   callout: calloutInput.nullish(),
+  poll: pollInput.nullish(),
 })
 
 export type PostAuthor = { id: string | null; name: string }
@@ -181,6 +186,7 @@ export type PostListItem = {
   mentions: MentionUser[]
   /** «Kan du?» på innlegget, med det akkurat denne leseren får se. */
   callout: CalloutSummary | null
+  poll: Pick<Poll, 'question' | 'closed'> | null
 }
 
 export type PostComment = {
@@ -227,6 +233,7 @@ const UNKNOWN_AUTHOR = 'Ukjent'
 
 type Row = {
   id: string
+  poll: typeof polls.$inferSelect | null
   title: string | null
   body: string
   format: PostFormat
@@ -243,10 +250,15 @@ type Row = {
   updatedAt: Date
 }
 
+function rowHeading(row: Row, plain: string, limit?: number) {
+  return postHeading({ title: row.title ?? row.poll?.question ?? null, body: plain }, limit)
+}
+
 function selectPosts() {
   return db()
     .select({
       id: posts.id,
+      poll: polls,
       title: posts.title,
       body: posts.body,
       format: posts.format,
@@ -264,6 +276,7 @@ function selectPosts() {
     })
     .from(posts)
     .leftJoin(user, eq(posts.authorId, user.id))
+    .leftJoin(polls, eq(polls.postId, posts.id))
 }
 
 /**
@@ -428,7 +441,7 @@ function toListItem(
   )
   return {
     id: row.id,
-    heading: postHeading({ title: row.title, body: plain }),
+    heading: rowHeading(row, plain),
     title: row.title,
     excerpt: excerpt(plain),
     format: row.format,
@@ -466,6 +479,7 @@ function toListItem(
     canEdit: canEditPost(me, row, canPublish),
     mentions,
     callout: extra.callouts.get(row.id) ?? null,
+    poll: row.poll && { question: row.poll.question, closed: row.poll.closed },
   }
 }
 
@@ -556,7 +570,7 @@ export const searchPosts = createServerFn()
       return {
         id: r.id,
         title: r.title,
-        body: plain,
+        body: r.poll ? [plain, r.poll.question, ...r.poll.options].join('\n') : plain,
         excerpt: excerpt(plain),
         // Samme avsender som kortet viser (`postSender` i PostCard.tsx).
         sender: r.fromArchive ? 'Notearkivar' : r.official ? OFFICIAL_AUTHOR : author,
@@ -609,15 +623,17 @@ export const getPost = createServerFn()
     // Omtalene løses til DAGENS navn her, ikke ved lagring: bytter noen navn,
     // følger omtalen med av seg selv (#83).
     const live = commentRows.filter((c) => !c.deletedAt).map((c) => c.id)
-    const [mentionsByComment, mediaByComment, reactionsByComment, callout] = await Promise.all([
+    const [mentionsByComment, mediaByComment, reactionsByComment, callout, poll] = await Promise.all([
       mentionsFor(commentRows.map((c) => c.id)),
       mediaFor('post_comment', live),
       reactionsFor('post_comment', live, me.id),
       item.callout ? calloutDetail(db(), row, me) : Promise.resolve(null),
+      row.poll ? pollDetail(row.poll, me.id) : null,
     ])
 
     return {
       post: detail,
+      poll,
       callout,
       canPublish,
       canArchive: hasPermission(me, 'posts.archive'),
@@ -678,7 +694,7 @@ function calloutWrites(postId: string, prepared: PreparedCallout) {
 }
 
 export const createPost = createServerFn({ method: 'POST' })
-  .validator(postInput)
+  .validator(postInput.refine((d) => !!d.body || !!d.poll, { message: 'Teksten kan ikke være tom', path: ['body'] }))
   .handler(async ({ data }) => {
     const me = await requireMe()
     const canPublish = hasPermission(me, PUBLISH_PERMISSION)
@@ -708,7 +724,11 @@ export const createPost = createServerFn({ method: 'POST' })
         updatedAt: ts,
       })
     // Innlegget, et eventuelt nytt oppdrag og spørsmålet lagres samlet.
-    if (prepared) await d.batch([insert, ...calloutWrites(id, prepared)])
+    const extras = [
+      ...(prepared ? calloutWrites(id, prepared) : []),
+      ...(data.poll ? [insertPoll(d, { postId: id }, data.poll)] : []),
+    ]
+    if (extras.length) await d.batch([insert, ...extras])
     else await insert
     // Utkast varsler aldri: radene får `notified_at = null` og e-posten går
     // først når innlegget publiseres.
@@ -734,6 +754,22 @@ export const updatePost = createServerFn({ method: 'POST' })
     const mentionIds = await checkedPostMentions(safe.body, audience)
 
     const d = db()
+    // Manglende felt (bl.a. eldre mobilklienter) skal aldri fjerne en avstemning.
+    if (!safe.body && !(data.poll === undefined ? existing.poll : data.poll)) throw new Error('Teksten kan ikke være tom')
+    const pollWrites = []
+    if (data.poll !== undefined) {
+      if (existing.publishedAt) throw new Error('Avstemningen kan bare endres i et utkast.')
+      if (existing.poll) {
+        const pollId = existing.poll.id
+        const [vote] = await d.select({ id: pollVotes.pollId }).from(pollVotes).where(eq(pollVotes.pollId, pollId)).limit(1)
+        if (vote) throw new Error('Avstemningen har allerede fått stemmer.')
+        // Sjekk på nytt i selve slettingen i tilfelle noen nettopp publiserte.
+        pollWrites.push(d.delete(polls).where(and(eq(polls.id, pollId),
+          sql`not exists (select 1 from poll_votes where poll_id = ${pollId})`,
+          sql`exists (select 1 from posts where id = ${data.id} and published_at is null)`)))
+      }
+      if (data.poll) pollWrites.push(insertPoll(d, { postId: data.id }, data.poll))
+    }
     const currentCallout = (
       await d.select({ kind: postCallouts.kind }).from(postCallouts).where(eq(postCallouts.postId, data.id)).limit(1)
     )[0]
@@ -771,10 +807,13 @@ export const updatePost = createServerFn({ method: 'POST' })
       )
       .where(eq(posts.id, data.id))
     // Teksten og spørsmålet lagres samlet: et avbrutt kall gir aldri halve endringen.
-    if (prepared) await d.batch([write, ...calloutWrites(data.id, prepared)])
-    else if (data.callout === null && currentCallout) {
-      await d.batch([write, d.delete(postCallouts).where(eq(postCallouts.postId, data.id))])
-    } else await write
+    const extras = [
+      ...pollWrites,
+      ...(prepared ? calloutWrites(data.id, prepared) : []),
+      ...(data.callout === null && currentCallout ? [d.delete(postCallouts).where(eq(postCallouts.postId, data.id))] : []),
+    ]
+    if (extras.length) await d.batch([write, ...extras])
+    else await write
     await syncPostMentions(data.id, mentionIds)
 
     // Er innlegget allerede publisert, er en ny omtale i teksten en ny beskjed
@@ -1170,7 +1209,7 @@ async function notifyMentions(input: {
   const url = `${new URL(env.BETTER_AUTH_URL).origin}${commentUrl(input.post.id, input.commentId)}`
   const mail = mentionEmail({
     commenterName: input.commenterName,
-    postHeading: postHeading({ title: input.post.title, body: postPlainText(input.post.body, input.post.format) }, 160),
+    postHeading: rowHeading(input.post, postPlainText(input.post.body, input.post.format), 160),
     // Utdraget viser navn, ikke markører — ingen skal lese `@[u:kd9…]` i innboksen.
     excerpt: excerpt(mentionPlainText(input.body, input.mentioned)),
     url,
@@ -1480,11 +1519,12 @@ async function notifyPost(row: Row): Promise<{ result: PostNotifyResult; emailed
   // Markørene byttes ut med navn før teksten sendes: ingen skal lese
   // `@[u:kd9…]` i innboksen. Chip-en er en ting for internsiden.
   const mentions = mentionsByPost.get(row.id) ?? []
-  const body = mentionPlainText(row.body, mentions)
+  const text = mentionPlainText(row.body, mentions)
+  const body = row.poll ? [text, 'Åpne innlegget for å se avstemningen.'].filter(Boolean).join('\n\n') : text
   // URL-en bygges fra BETTER_AUTH_URL, aldri fra request-origin (AGENTS.md).
   const url = `${new URL(env.BETTER_AUTH_URL).origin}/beskjeder/${row.id}`
   const mail = postEmail({
-    title: postHeading({ title: row.title, body: postPlainText(body, row.format) }, 160),
+    title: rowHeading(row, postPlainText(body, row.format), 160),
     body,
     format: row.format,
     url,
@@ -1524,7 +1564,7 @@ async function notifyPost(row: Row): Promise<{ result: PostNotifyResult; emailed
   await pushSafely('beskjed', async () => {
     const message = postPushMessage({
       id: row.id,
-      heading: postHeading({ title: row.title, body: postPlainText(body, row.format) }, 160),
+      heading: rowHeading(row, postPlainText(body, row.format), 160),
       important: row.importance === 'important',
       official: row.official,
       fromArchive: row.fromArchive,
@@ -1625,7 +1665,7 @@ async function notifyPostMentions(row: Row, postEmailed: ReadonlySet<string>): P
     )
     const mail = postMentionEmail({
       authorName: row.authorName ?? OFFICIAL_AUTHOR,
-      postHeading: postHeading({ title: row.title, body: plain }, 160),
+      postHeading: rowHeading(row, plain, 160),
       excerpt: excerpt(plain),
       url,
     })
