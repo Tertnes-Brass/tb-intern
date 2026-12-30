@@ -33,7 +33,7 @@ function EditPostPage() {
       post={{
         ...post,
         attachments,
-        poll: poll && { question: poll.question, options: poll.options, multiple: poll.multiple },
+        poll: poll && { question: poll.question, options: poll.options, multiple: poll.multiple, showVoters: poll.showVoters },
         pollLocked: !!poll?.voters,
         callout: callout && {
           kind: callout.kind,

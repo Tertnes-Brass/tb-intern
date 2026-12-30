@@ -51,6 +51,7 @@ beforeEach(() => {
   sqlite.exec(readFileSync(new URL('../../migrations/0033_slett-i-forumet.sql', import.meta.url), 'utf8'))
   sqlite.exec('CREATE TABLE posts (id text primary key, author_id text, published_at integer, audience text)')
   sqlite.exec(readFileSync(new URL('../../migrations/0037_avstemninger.sql', import.meta.url), 'utf8'))
+  sqlite.exec(readFileSync(new URL('../../migrations/0038_vis-stemmer.sql', import.meta.url), 'utf8'))
   state.db = testD1(sqlite)
   state.me = { id: 'one', name: 'Ingrid', permissions: [] }
   state.pushes = []

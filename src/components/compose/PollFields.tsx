@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react'
-import { MAX_POLL_OPTION, MAX_POLL_OPTIONS, MAX_POLL_QUESTION, pollInput, type PollDraft } from '../../lib/polls'
+import { MAX_POLL_OPTION, MAX_POLL_OPTIONS, MAX_POLL_QUESTION, pollInput, pollPrivacyLabel, type PollDraft } from '../../lib/polls'
 import { Icon } from '../Icons'
 import { Button, Field } from '../ui'
 import { ToolButton } from './Composer'
@@ -7,7 +7,7 @@ import { ToolButton } from './Composer'
 export function AddPollButton({ onAdd, disabled }: { onAdd: (poll: PollDraft) => void; disabled: boolean }) {
   return (
     <ToolButton icon={<Icon name="poll" size={18} />} disabled={disabled}
-      onClick={() => onAdd({ question: '', options: ['', ''], multiple: false })}>
+      onClick={() => onAdd({ question: '', options: ['', ''], multiple: false, showVoters: false })}>
       Avstemning
     </ToolButton>
   )
@@ -80,8 +80,13 @@ export function PollFields({ poll, onChange, disabled, locked = false }: {
           onChange={(e) => onChange({ ...poll, multiple: e.target.checked })} />
         Tillat flere valg
       </label>
+      <label className="flex min-h-11 items-center gap-2 text-sm text-ink">
+        <input type="checkbox" checked={!!poll.showVoters} className="size-5 accent-[var(--brass)]"
+          onChange={(e) => onChange({ ...poll, showVoters: e.target.checked })} />
+        Vis hvem som har stemt
+      </label>
       <p className="text-xs leading-relaxed text-ink-faint">
-        {locked ? 'Spørsmålet og alternativene er låst.' : 'Resultatene vises uten navn. Spørsmålet og alternativene låses ved publisering.'}
+        {pollPrivacyLabel(!!poll.showVoters)}. {locked ? 'Avstemningen er låst.' : 'Avstemningen låses ved publisering.'}
       </p>
     </fieldset>
   )

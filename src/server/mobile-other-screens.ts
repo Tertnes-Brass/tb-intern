@@ -8,7 +8,7 @@ import { MobileError } from '../lib/mobile-http';
 import { mentionPlainText, mentionDraft } from '../lib/mentions';
 import { postPlainText } from '../lib/markdown';
 import { postEmailFrom } from '../lib/posts';
-import { pollVotersLabel, type Poll } from '../lib/polls';
+import { pollPrivacyLabel, pollVotersLabel, type Poll } from '../lib/polls';
 import { MAX_PINNED_POSTS, sortPinned } from '../lib/pins';
 import { mobileMediaRow } from '../lib/message-media';
 import { reactionsText } from '../lib/reactions';
@@ -48,8 +48,8 @@ function pollSection(poll: Poll, published: boolean, canEdit: boolean) {
     }
     if (published && canEdit) controls.push(action('polls.setPollClosed', poll.closed ? 'Åpne avstemningen igjen' : 'Avslutt avstemningen', { id: poll.id, closed: !poll.closed }));
     return section('poll', 'Avstemning', [
-        row('poll-question', poll.question, [poll.closed ? 'Avsluttet' : null, pollVotersLabel(poll.voters), 'Resultatene vises uten navn'].filter(Boolean).join(' · '), { actions: controls }),
-        ...poll.options.map((label, i) => row('poll-' + i, (poll.mine.includes(i) ? '✓ ' : '') + label, poll.counts[i] === 1 ? '1 stemme' : poll.counts[i] + ' stemmer')),
+        row('poll-question', poll.question, [poll.closed ? 'Avsluttet' : null, pollVotersLabel(poll.voters), pollPrivacyLabel(poll.showVoters)].filter(Boolean).join(' · '), { actions: controls }),
+        ...poll.options.map((label, i) => row('poll-' + i, (poll.mine.includes(i) ? '✓ ' : '') + label, [poll.counts[i] === 1 ? '1 stemme' : poll.counts[i] + ' stemmer', poll.voterNames?.[i].join(', ')].filter(Boolean).join(' · '))),
     ]);
 }
 
@@ -100,11 +100,12 @@ export async function otherScreen(path: string[], me: Me, query: URLSearchParams
             // Tillegg (november 2026): «Festet» først, når noe er festet.
             const pinned = sortPinned(d.posts.filter(p => p.pinned));
             const newPoll = action('posts.createPost', 'Ny avstemning', {
-                body: '', format: 'plain_text', audience: 'all', importance: 'normal', official: false, pollQuestion: '', pollOptions: [], pollMultiple: false,
+                body: '', format: 'plain_text', audience: 'all', importance: 'normal', official: false, pollQuestion: '', pollOptions: [], pollMultiple: false, pollShowVoters: false,
             }, [
                 field('pollQuestion', 'Spørsmål', 'text', { required: true }),
                 field('pollOptions', 'Alternativer', 'lines', { required: true, hint: 'Skriv ett alternativ per linje (2–10).' }),
                 field('pollMultiple', 'Tillat flere valg', 'toggle'),
+                field('pollShowVoters', 'Vis hvem som har stemt', 'toggle'),
                 field('body', 'Tekst (valgfri)', 'multiline'),
                 ...(d.canPublish ? privilegedFields : []),
             ]);

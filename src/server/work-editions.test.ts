@@ -77,6 +77,21 @@ async function readFile(fileId: string, token?: string) {
 }
 
 describe('utgaver med eksisterende data', () => {
+  it('viser hele notesettet for en gruppeleder, også uten stemmetildelings- eller partiturrett', async () => {
+    sqlite.exec(`INSERT INTO parts (id, name_no, name_en, section, sort_order) VALUES ('horn', 'Horn', 'Horn', 'horn', 2);
+      INSERT INTO work_files (id, work_id, kind, part_id, r2_key, file_name, uploaded_at) VALUES
+      ('horn-file', 'work-a', 'part', 'horn', 'horn.pdf', 'Horn.pdf', 1),
+      ('score-file', 'work-a', 'score', null, 'score.pdf', 'Score.pdf', 1);`)
+    const leaderAccess = { ...access, canViewAll: false, canViewScore: false, canManageSection: false, isGroupLeader: true, sectionLeaderPartIds: ['cornet'] }
+    const repertoire = await assembleRepertoire(d, 'old-project', leaderAccess)
+    expect(repertoire[0]?.partFiles.map((f) => f.id)).toEqual(['old-file', 'horn-file'])
+    expect(repertoire[0]?.scoreFileId).toBe('score-file')
+    expect(repertoire[0]?.myFiles.map((f) => f.id)).toEqual(['old-file'])
+    const memberRepertoire = await assembleRepertoire(d, 'old-project', { ...leaderAccess, isGroupLeader: false })
+    expect(memberRepertoire[0]?.partFiles.map((f) => f.id)).toEqual(['old-file'])
+    expect(memberRepertoire[0]?.scoreFileId).toBeNull()
+  })
+
   it('beholder gamle filer og prosjektkoblinger som Utgave 1', async () => {
     const work = await getWork({ data: { id: 'work-a' } })
     expect(work.editionId).toBeNull()
