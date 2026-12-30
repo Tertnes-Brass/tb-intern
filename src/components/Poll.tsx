@@ -1,6 +1,6 @@
 import { useRouter } from '@tanstack/react-router'
 import { useId, useState } from 'react'
-import { pollVotersLabel, type Poll } from '../lib/polls'
+import { pollPrivacyLabel, pollVotersLabel, type Poll } from '../lib/polls'
 import { setPollClosed, voteInPoll } from '../server/polls'
 import type { ActionMenuItem } from './ActionMenu'
 import { Icon } from './Icons'
@@ -87,6 +87,11 @@ export function PollPanel({ poll, title, draft = false, locked = false }: {
                 <div className="h-1.5 overflow-hidden rounded-full bg-paper-sunken" aria-hidden>
                   <div className={`h-full rounded-full motion-safe:transition-[width] ${mine ? 'bg-brass' : 'bg-ink-soft/60'}`} style={{ width: `${percent}%` }} />
                 </div>
+                {!!poll.voterNames?.[i].length && (
+                  <p className="mt-1 wrap-anywhere text-xs leading-relaxed text-ink-soft">
+                    <span className="sr-only">Stemt av: </span>{poll.voterNames[i].join(', ')}
+                  </p>
+                )}
               </li>
             )
           })}
@@ -109,8 +114,8 @@ export function PollPanel({ poll, title, draft = false, locked = false }: {
       )}
 
       <p className="mt-3 text-xs leading-relaxed text-ink-soft" aria-live="polite">
-        {draft && !poll.voters ? 'Åpner når innlegget publiseres.' : <>
-          {pollVotersLabel(poll.voters)} · Resultatene vises uten navn.
+        {draft && !poll.voters ? `Åpner når innlegget publiseres. ${pollPrivacyLabel(poll.showVoters)}.` : <>
+          {pollVotersLabel(poll.voters)} · {pollPrivacyLabel(poll.showVoters)}.
           {results && poll.multiple && ' Ved flervalg kan summen bli over 100 %.'}
         </>}
       </p>

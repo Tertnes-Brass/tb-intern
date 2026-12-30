@@ -1029,6 +1029,8 @@ export const polls = sqliteTable('polls', {
   options: text('options', { mode: 'json' }).$type<string[]>().notNull(),
   multiple: integer('multiple', { mode: 'boolean' }).notNull(),
   closed: integer('closed', { mode: 'boolean' }).notNull().default(false),
+  // Velges før publisering og låses med resten. Gamle avstemninger lovet «uten navn» og forblir false.
+  showVoters: integer('show_voters', { mode: 'boolean' }).notNull().default(false),
 }, (t) => [
   uniqueIndex('polls_post_idx').on(t.postId),
   uniqueIndex('polls_topic_idx').on(t.topicId),

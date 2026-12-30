@@ -113,7 +113,9 @@ server rejects a sixth — like a past date or a draft — with 409
 
 For posts with a poll, `GET posts/{id}` adds `post.poll` with `id`, `question`,
 `options`, `multiple`, `closed`, `voters`, per-option `counts` and the caller's
-zero-based option indices in `mine`. The workspace offers a poll draft through
+zero-based option indices in `mine`. `showVoters` says whether the
+poll was created with visible names; `voterNames` then holds one list of names
+per option, otherwise it is `null`. The workspace offers a poll draft through
 `posts.createPost` and a `poll` section with `polls.voteInPoll` (one string
 `choice` or a `choices` array of strings, empty to withdraw). Authors and
 moderators can use `polls.setPollClosed`. Existing edits preserve the poll.

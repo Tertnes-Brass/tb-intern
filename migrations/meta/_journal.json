@@ -267,6 +267,13 @@
       "when": 1797234358887,
       "tag": "0037_avstemninger",
       "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "6",
+      "when": 1798663903947,
+      "tag": "0038_vis-stemmer",
+      "breakpoints": true
     }
   ]
 }

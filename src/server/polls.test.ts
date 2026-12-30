@@ -127,13 +127,31 @@ describe('avstemninger', () => {
     await expect(vote(pollId, 1, 1)).rejects.toThrow()
     await expect(vote(pollId, 0, 3)).rejects.toThrow()
     await expect(close(pollId)).rejects.toThrow()
-    expect(await wall(id)).toEqual({ ...poll, multiple: true, id: pollId, closed: false, voters: 2, counts: [1, 1, 2], mine: [1, 2] })
+    expect(await wall(id)).toEqual({ ...poll, multiple: true, id: pollId, closed: false, voters: 2, counts: [1, 1, 2], mine: [1, 2], showVoters: false, voterNames: null })
     await vote(pollId, 0)
     as('ola')
     expect(await wall(id)).toMatchObject({ voters: 2, counts: [2, 0, 1], mine: [0, 2] })
     await deletePost({ data: { id } })
     expect(sqlite.prepare('SELECT * FROM poll_votes').all()).toEqual([])
     expect(sqlite.prepare('SELECT * FROM polls').all()).toEqual([])
+  })
+
+  it('viser navn per alternativ bare når avstemningen er opprettet med det, også i appen', async () => {
+    const { id } = await createPost({ data: { ...post, poll: { ...poll, multiple: true, showVoters: true } } })
+    await publish(id)
+    const { id: pollId } = await wall(id)
+    await vote(pollId, 0, 2)
+    as('kari')
+    await vote(pollId, 2)
+    expect(await wall(id)).toMatchObject({ showVoters: true, voterNames: [['Ola'], [], ['Kari', 'Ola']] })
+    const rows = (await otherScreen(['posts', id], state.me!, new URLSearchParams()))!.sections.find((s) => s.id === 'poll')!.rows
+    expect(JSON.stringify(rows)).toContain('2 stemmer · Kari, Ola')
+    await vote(pollId)
+    expect((await wall(id)).voterNames).toEqual([['Ola'], [], ['Ola']])
+
+    const topic = await createForumTopic({ data: { ...post, title: 'Tråd', poll: { ...poll, showVoters: true } } })
+    await vote((await forum(topic.id)).id, 1)
+    expect((await forum(topic.id)).voterNames).toEqual([[], ['Kari'], []])
   })
 
   it('lar en installert app opprette utkast og stemme med de samme reglene', async () => {

@@ -111,7 +111,7 @@ export async function runMobileAction(operation: string, values: Record<string, 
     // Native felter er flate og valg-id-er er strenger. De vanlige serverfunksjonene
     // validerer avstemningen og sjekker tilgang, akkurat som for nettsiden.
     if (operation === 'posts.createPost' && 'pollQuestion' in values) {
-        values = { ...values, poll: { question: values.pollQuestion, options: values.pollOptions, multiple: values.pollMultiple } };
+        values = { ...values, poll: { question: values.pollQuestion, options: values.pollOptions, multiple: values.pollMultiple, showVoters: values.pollShowVoters } };
     }
     if (operation === 'polls.voteInPoll') {
         const indices = z.array(z.string().regex(/^\d+$/)).parse('choice' in values ? [values.choice] : values.choices);

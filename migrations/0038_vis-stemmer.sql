@@ -1,0 +1,1 @@
+ALTER TABLE `polls` ADD `show_voters` integer DEFAULT false NOT NULL;
